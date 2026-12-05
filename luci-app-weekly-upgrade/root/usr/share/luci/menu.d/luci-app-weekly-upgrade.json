@@ -1,5 +1,5 @@
 {
-  "admin/system/weeklyupgrade": {
+  "admin/services/weeklyupgrade": {
     "title": "Automatic OpenWrt updates",
     "order": 71,
     "action": { "type": "view", "path": "system/weeklyupgrade" },

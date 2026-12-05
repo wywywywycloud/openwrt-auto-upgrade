@@ -2,12 +2,45 @@
 set -eu
 cd "$(dirname "$0")"
 app=luci-app-weekly-upgrade
-stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
-mkdir -p "$stage/www"
+version=1.1.0-r1
+out=apk/25.12
+: "${SIGN_KEY:?Set SIGN_KEY to the APK signing key path}"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+stage=$tmp/root
+mkdir -p "$stage/www" "$stage/usr/share/$app" "$out"
 cp -R "$app/htdocs/." "$stage/www/"
 cp -R "$app/root/." "$stage/"
+cp weekly-upgrade install.sh "$stage/usr/share/$app/"
 find "$stage" -type f -exec chmod 644 {} +
 find "$stage" -type d -exec chmod 755 {} +
-apk mkpkg -I name:$app -I version:1.0.0-r1 -I arch:noarch -I depends:luci-base \
-    -I "description:LuCI schedule editor for weekly-upgrade" -F "$stage" -o "$app-1.0.0-r1.apk"
+cat >"$tmp/pre" <<'EOF'
+#!/bin/sh
+. /etc/openwrt_release
+case "$DISTRIB_RELEASE" in 25.12.*) exit 0 ;; *) echo "Requires OpenWrt 25.12.x"; exit 1 ;; esac
+EOF
+cat >"$tmp/post" <<'EOF'
+#!/bin/sh
+set -e
+sh /usr/share/luci-app-weekly-upgrade/install.sh
+for f in /www/luci-static/resources/view/system/weeklyupgrade.js /usr/share/luci/menu.d/luci-app-weekly-upgrade.json /usr/share/rpcd/acl.d/luci-app-weekly-upgrade.json /etc/apk/repositories.d/weekly-upgrade.list; do
+    grep -Fxq "$f" /etc/sysupgrade.conf || echo "$f" >>/etc/sysupgrade.conf
+done
+rm -f /tmp/luci-indexcache*
+/etc/init.d/rpcd reload
+EOF
+cat >"$tmp/del" <<'EOF'
+#!/bin/sh
+sed -i '\| /etc/weekly-upgrade/run scheduled |d;\| /etc/weekly-upgrade/run restore |d' /etc/crontabs/root
+rm -f /etc/weekly-upgrade/run /tmp/luci-indexcache*
+/etc/init.d/cron restart
+/etc/init.d/rpcd reload
+EOF
+apk mkpkg --sign "$SIGN_KEY" -I name:$app -I version:$version -I arch:noarch \
+    -I "depends:luci-base owut jsonfilter busybox" -I "description:Scheduled OpenWrt upgrades and LuCI settings" \
+    -s pre-install:"$tmp/pre" -s post-install:"$tmp/post" -s post-upgrade:"$tmp/post" -s post-deinstall:"$tmp/del" \
+    -F "$stage" -o "$out/$app-$version.apk"
+cp "$SIGN_KEY.pub" "$out/blisc.pem.pub"
+cd "$out"
+apk --keys-dir "$PWD" mkndx --sign "$SIGN_KEY" -o packages.adb "$app-$version.apk"
+sha256sum blisc.pem.pub packages.adb "$app-$version.apk" > SHA256SUMS
