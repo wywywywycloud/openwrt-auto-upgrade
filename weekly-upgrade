@@ -1,0 +1,65 @@
+#!/bin/sh
+set -eu
+umask 077
+. /etc/openwrt_release
+state=/etc/weekly-upgrade
+log() { logger -t weekly-upgrade "$*"; echo "$*"; }
+exec 9>/var/lock/weekly-upgrade.lock
+flock -n 9 || exit 0
+trap 'rc=$?; if [ "$rc" != 0 ]; then log "Failed ($rc), see logread"; fi' EXIT
+case "${1:-check}" in
+restore)
+    [ -f "$state/target" ] || exit 0
+    [ "$(cat "$state/target")" = "$DISTRIB_RELEASE" ] || exit 0
+    log "Restoring signed v2rayBLISC packages"
+    apk --update-cache add v2rayblisc luci-app-v2rayblisc
+    if [ "$(uci -q get v2raya.config.enabled || :)" = 1 ]; then
+        /etc/init.d/v2raya enable
+        /etc/init.d/v2raya restart
+    fi
+    rm -f "$state/target"
+    log "Package restore complete"
+    exit 0 ;;
+check|upgrade) ;;
+*) exit 2 ;;
+esac
+
+echo "$DISTRIB_RELEASE" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+series=${DISTRIB_RELEASE%.*}
+tmp=$(mktemp /tmp/weekly-versions.XXXXXX)
+if ! wget -q -T 30 -O "$tmp" https://downloads.openwrt.org/.versions.json; then
+    rm -f "$tmp"
+    log "Cannot fetch OpenWrt releases"
+    exit 1
+fi
+versions=$(jsonfilter -i "$tmp" -e '@.versions_list[*]') || versions=
+rm -f "$tmp"
+patch=$(printf '%s\n' "$versions" | awk -F. -v s="$series" 'NF==3 && ($1 "." $2)==s && $3~/^[0-9]+$/ {print $3}' | sort -rn | head -1)
+[ -n "$patch" ] || { log "No stable release for $series"; exit 1; }
+target=$series.$patch
+if [ "$patch" -le "${DISTRIB_RELEASE##*.}" ]; then
+    log "Already current: $DISTRIB_RELEASE"
+    exit 0
+fi
+log "Available: $DISTRIB_RELEASE -> $target"
+[ "${1:-check}" = upgrade ] || exit 0
+[ ! -e /etc/v2rayblisc-update/transaction/pending ]
+if [ -f "$state/target" ] && [ "$(cat "$state/target")" = "$DISTRIB_RELEASE" ]; then
+    log "Waiting for package restoration"
+    exit 1
+fi
+set -- upgrade -V "$target"
+if apk info -e v2rayblisc >/dev/null; then
+    [ -s /etc/apk/keys/blisc.pem.pub ]
+    [ -s /etc/apk/repositories.d/v2rayblisc.list ]
+    if nft list table inet v2raya_guard >/dev/null 2>&1; then
+        log "Active forwarding guard: unattended flash deferred"
+        exit 1
+    fi
+    apk --update-cache fetch --stdout v2rayblisc luci-app-v2rayblisc >/dev/null
+    echo "$target" > "$state/target"
+    set -- "$@" -r v2rayblisc/if-installed,luci-app-v2rayblisc/if-installed \
+        -a owut,ip-full,kmod-nft-tproxy,v2ray-geoip,v2ray-geosite,luci-base
+fi
+log "Starting owut for $target"
+owut "$@"
