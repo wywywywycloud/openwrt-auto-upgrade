@@ -5,10 +5,10 @@
 return view.extend({
     render: function() {
         const m = new form.Map('weeklyupgrade', _('Automatic OpenWrt updates'),
-            _('Schedules use router local time. The weekly job can reboot this router.'));
+            _('Schedules use router local time. Both schedules can reboot this router.'));
         const s = m.section(form.NamedSection, 'main', 'schedule');
         let o = s.option(form.ListValue, 'interval', _('Security and package checks'),
-            _('Checks the installed release for all package updates, including security fixes. Results go to the system log. No installation or reboot.'));
+            _('A matching security fix triggers an image upgrade on the installed release. This may update other packages and reboot the router at any check.'));
         o.value('0', _('Disabled'));
         for (const h of [1, 2, 3, 4, 6, 8, 12, 24])
             o.value(String(h), h === 1 ? _('Hourly') : _('Every %s hours').format(h));

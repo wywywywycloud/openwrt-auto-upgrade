@@ -33,13 +33,13 @@ scheduled)
         [ $((hour % interval)) = 0 ] || exit 0
         set -- security
     fi ;;
-security|check|upgrade) ;;
+security|security-preview|check|upgrade) ;;
 *) exit 2 ;;
 esac
 
 echo "$DISTRIB_RELEASE" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
 mode=${1:-check}
-if [ "$mode" = security ]; then
+if [ "$mode" = security ] || [ "$mode" = security-preview ]; then
     target=$DISTRIB_RELEASE
 else
     series=${DISTRIB_RELEASE%.*}
@@ -77,6 +77,7 @@ if [ "$blisc" = 1 ]; then
         -a owut,ip-full,kmod-nft-tproxy,v2ray-geoip,v2ray-geosite,luci-base
 fi
 log "Checking firmware and packages: $DISTRIB_RELEASE -> $target"
+case "$mode" in security*) set -- "$@" -v ;; esac
 report=$(owut check "$@" 2>&1) || { echo "$report"; exit 1; }
 echo "$report"
 [ "$mode" != check ] || exit 0
@@ -85,10 +86,58 @@ case "$report" in
     *"It is safe to proceed with an upgrade"*) ;;
     *) log "No explicit owut approval, skipping"; exit 1 ;;
 esac
-if [ "$mode" = security ]; then
-    log "Updates available on $target (may include security fixes). Installation deferred to maintenance window."
-    exit 0
-fi
+case "$mode" in security*)
+    # Only use evidence from the official branch for the installed source package.
+    work=$(mktemp -d /tmp/weekly-security.XXXXXX)
+    printf '%s\n' "$report" | awk '/^Package version changes:/{p=1;next} p && !/^  /{exit} p && NF==3 {print $1,$2,$3}' > "$work/changes"
+    branch=openwrt-${DISTRIB_RELEASE%.*}
+    hit=
+    while read -r pkg old new; do
+        case "$pkg" in ''|-*|*[!a-zA-Z0-9+_.-]*) continue ;; esac
+        case "$new" in *-r[0-9]*) ;; *) continue ;; esac
+        [ "$(apk version -t "$old" "$new")" = '<' ] || continue
+        info=$(apk query --installed --fields version,origin "$pkg" 2>/dev/null) || continue
+        printf '%s\n' "$info" | grep -Fxq "Version: $old" || continue
+        origin=$(printf '%s\n' "$info" | sed -n 's/^Origin: //p')
+        case "$origin" in *..*|*[!a-zA-Z0-9+_./-]*) continue ;; esac
+        case "$origin" in
+            feeds/base/*) repo=openwrt; path=package/${origin#feeds/base/} ;;
+            feeds/packages/feeds/packages/*) repo=packages; path=${origin#feeds/packages/feeds/packages/} ;;
+            *) continue ;;
+        esac
+        grep -Fqx "$origin $old $new" "$work/seen" 2>/dev/null && continue
+        echo "$origin $old $new" >> "$work/seen"
+        wget -q -T 12 -O "$work/list" "https://api.github.com/repos/openwrt/$repo/commits?sha=$branch&path=$path&per_page=5" || continue
+        i=0
+        for sha in $(jsonfilter -i "$work/list" -e '@[*].sha'); do
+            msg=$(jsonfilter -i "$work/list" -e "@[$i].commit.message") || break
+            i=$((i+1))
+            case "$sha" in *[!0-9a-f]*) continue ;; esac
+            [ "${#sha}" = 40 ] || continue
+            printf '%s\n' "$msg" | head -1 | grep -Eiq '(fix|patch|backport|address|resolve|cherrypick).*(CVE|vuln|security|GHSA)|security (fix|update)|CVE-[0-9]{4}-[0-9]+' || continue
+            wget -q -T 12 -O "$work/mk" "https://raw.githubusercontent.com/openwrt/$repo/$sha/$path/Makefile" || continue
+            ver=$(sed -n 's/^PKG_VERSION:=[[:space:]]*//p' "$work/mk")
+            case "$ver" in *'$(PKG_UPSTREAM_VERSION)'*) ver=$(sed -n 's/^PKG_UPSTREAM_VERSION:=//p' "$work/mk") ;; esac
+            rev=$(sed -n 's/^PKG_RELEASE:=[[:space:]]*//p' "$work/mk")
+            case "$rev" in ''|*[!0-9]*) continue ;; esac
+            [ "$ver" = "${new%-r*}" ] || continue
+            fixed=$ver-r$rev
+            [ "$(apk version -t "$old" "$fixed")" = '<' ] || continue
+            [ "$(apk version -t "$fixed" "$new")" != '>' ] || continue
+            hit="$pkg $old -> $new (fix $fixed, openwrt/$repo@$sha)"
+            break 2
+        done
+    done < "$work/changes"
+    rm -f "$work/changes" "$work/list" "$work/mk" "$work/seen"
+    rmdir "$work"
+    if [ -z "$hit" ]; then
+        log "No matching security fix confirmed; deferring to weekly upgrade"
+        exit 0
+    fi
+    log "Security upgrade: $hit"
+    [ "$mode" != security-preview ] || exit 0
+    ;;
+esac
 if [ "$blisc" = 1 ]; then
     [ -s /etc/apk/keys/blisc.pem.pub ]
     [ -s /etc/apk/repositories.d/v2rayblisc.list ]

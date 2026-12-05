@@ -46,6 +46,43 @@ HOUR=03 INTERVAL=1 sh run scheduled
 test "$(wc -l <calls)" -eq 2
 grep -q '^upgrade -V 25.12.7 ' calls
 rm calls target installing date uci
+cat >apk <<'EOF'
+#!/bin/sh
+case "$1" in
+query) printf 'Version: 2.93-r1\nOrigin: feeds/base/network/services/dnsmasq\n' ;;
+version) if [ "$3" = "$4" ]; then echo '='; elif [ "$3" = 2.93-r4 ]; then echo '>'; else echo '<'; fi ;;
+*) exit 1 ;;
+esac
+EOF
+cat >wget <<'EOF'
+#!/bin/sh
+case "$6" in
+https://api.github.com/*)
+    [ "$CASE" != offline ] || exit 1
+    echo '[{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","commit":{"message":"dnsmasq: fix CVE-2026-12345"}}]' >"$5" ;;
+*) printf 'PKG_VERSION:=2.93\nPKG_RELEASE:=4\n' >"$5" ;;
+esac
+EOF
+chmod +x wget apk
+for CASE in offline ordinary preview install; do
+    export CASE
+    rev=4
+    [ "$CASE" != ordinary ] || rev=2
+    printf 'Package version changes:\n  dnsmasq 2.93-r1 2.93-r%s\n\nIt is safe to proceed with an upgrade\n' "$rev" >verdict
+    mode=security
+    [ "$CASE" != preview ] || mode=security-preview
+    sh run "$mode"
+    if [ "$CASE" = install ]; then
+        grep -q '^upgrade -V 25.12.6 ' calls
+        test "$(cat target)" = 25.12.6
+        rm target installing
+    else
+        test "$(wc -l <calls)" -eq 1
+        test ! -f target
+    fi
+    rm calls
+done
+rm wget
 echo "There are no changes, upgrade not necessary" >verdict
 echo '{"versions_list":["26.01.0","25.12.7-rc1","25.12.6","25.12.5"]}' >response
 sh run upgrade

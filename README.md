@@ -4,7 +4,7 @@
 
 ## Расписание и LuCI
 
-Каждые **4 часа** (00:00, 04:00, 08:00, 12:00, 16:00, 20:00) выполняется `owut check -V` для установленной версии. Результат попадает в системный журнал. Это проверка всех пакетов, включая возможные исправления безопасности. [OpenWrt не публикует бюллетень для каждого исправления](https://github.com/openwrt/openwrt/blob/main/SECURITY.md). Скрипт не определяет CVE и не перезагружает роутер при этой проверке.
+Каждые **4 часа** (00:00, 04:00, 08:00, 12:00, 16:00, 20:00) выполняется `owut check -V` для установленной версии. При совпадении с исправлением безопасности запускается owut upgrade для текущей версии с возможной перезагрузкой и установкой сопутствующих обновлений. Для проверки без установки используйте /etc/weekly-upgrade/run security-preview. [OpenWrt не публикует бюллетень для каждого исправления](https://github.com/openwrt/openwrt/blob/main/SECURITY.md). Для пакетов base и packages проверяются последние 5 коммитов каталога исходников в официальной ветке OpenWrt на GitHub. Учитываются явные признаки исправления CVE или уязвимости и совпадение версии исходников с доступной ревизией. Покрытие частичное. Неопознанные версии, недоступные данные и прочие обновления остаются до еженедельного окна. Интервал 0 отключает досрочную установку.
 
 **Понедельник, 03:00** — установка обновлений в пределах текущей ветки. При совпадении расписаний приоритет у еженедельного задания. Cron запускает диспетчер каждый час. Время местное.
 
@@ -14,7 +14,7 @@
 
 ## Why scheduled updates matter
 
-[Five Eyes cyber security agencies](https://www.ncsc.gov.uk/sites/default/files/2026-06/Five-Eyes-cyber-security-agencies-statement-ai-shift.pdf) warn that AI is shortening the time between vulnerability discovery and exploitation. A router can stay online for months without anyone opening its admin page. Checks every four hours flag available package updates. A weekly installation gives owners a predictable maintenance window to apply available fixes, including package fixes released between firmware updates.
+[Five Eyes cyber security agencies](https://www.ncsc.gov.uk/sites/default/files/2026-06/Five-Eyes-cyber-security-agencies-statement-ai-shift.pdf) warn that AI is shortening the time between vulnerability discovery and exploitation. A router can stay online for months without anyone opening its admin page. Every four hours, matching security fixes can trigger a full image upgrade and reboot on the current release. A weekly installation gives owners a predictable maintenance window to apply available fixes, including package fixes released between firmware updates.
 
 Installation can reboot the router and interrupt connectivity. Keep an off-device backup and a recovery plan. For an actively exploited vulnerability, check for a fix immediately rather than waiting for Monday.
 
