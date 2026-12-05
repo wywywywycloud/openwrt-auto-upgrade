@@ -6,9 +6,9 @@ cd "$tmp"
 echo 'DISTRIB_RELEASE=25.12.6' >release
 sed -e 's|^\. /etc/openwrt_release|. ./release|' -e 's|^state=.*|state=.|' \
     -e 's|/tmp/weekly-upgrade-installing|./installing|g' -e 's|/var/lock/|./|' \
-    -e 's|^    apk --update-cache .*|    :|' -e 's|^if apk info .*|if true; then|' \
+    -e 's|^    apk --update-cache .*|    :|' -e 's|^if apk info -e v2rayblisc .*|if true; then|' \
     -e 's|^    if nft .*|    if false; then|' -e '/^    \[ -s \/etc\/apk/d' \
-    -e 's|^if ! wget .*|if ! cp response "$tmp"; then|' "$OLDPWD/weekly-upgrade" >run
+    -e 's|^    if ! wget .*|if ! cp response "$tmp"; then|' "$OLDPWD/weekly-upgrade" >run
 cat >owut <<'EOF'
 #!/bin/sh
 echo "$@" >>calls
@@ -23,6 +23,29 @@ esac
 EOF
 chmod +x owut
 export PATH="$PWD:$PATH"
+echo "It is safe to proceed with an upgrade" >verdict
+cat >date <<'EOF'
+#!/bin/sh
+case "$1" in +%H) echo "$HOUR";; +%u) echo 1;; esac
+EOF
+printf '#!/bin/sh\nexit 1\n' >apk
+cat >uci <<'EOF'
+#!/bin/sh
+case "$3" in *.interval) echo "${INTERVAL:-4}";; *.weekly) echo "${WEEKLY:-1}";; *) exit 1;; esac
+EOF
+chmod +x date apk uci
+HOUR=08 sh run scheduled
+grep -q '^check -V 25.12.6 ' calls
+HOUR=09 sh run scheduled
+HOUR=03 WEEKLY=0 sh run scheduled
+HOUR=12 INTERVAL=0 sh run scheduled
+test "$(wc -l <calls)" -eq 1
+rm calls
+echo '{"versions_list":["25.12.7"]}' >response
+HOUR=03 INTERVAL=1 sh run scheduled
+test "$(wc -l <calls)" -eq 2
+grep -q '^upgrade -V 25.12.7 ' calls
+rm calls target installing date uci
 echo "There are no changes, upgrade not necessary" >verdict
 echo '{"versions_list":["26.01.0","25.12.7-rc1","25.12.6","25.12.5"]}' >response
 sh run upgrade
@@ -50,7 +73,7 @@ rm calls
 echo '{}' >response
 if sh run upgrade; then exit 1; fi
 test ! -f calls
-rm owut verdict installing run response target release weekly-upgrade.lock
+rm apk owut verdict installing run response target release weekly-upgrade.lock
 cd /
 rmdir "$tmp"
 echo PASS

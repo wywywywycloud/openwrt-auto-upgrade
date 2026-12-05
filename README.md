@@ -2,9 +2,19 @@
 
 Автоматическое обновление стабильной прошивки OpenWrt 25.12.x через штатный owut. По понедельникам в 03:00 по часам роутера cron проверяет [список релизов OpenWrt](https://downloads.openwrt.org/.versions.json). Для последней стабильной версии той же ветки owut запрашивает образ у Attended Sysupgrade, проверяет его и запускает установку с перезагрузкой. Даже при той же версии прошивки выполняется `owut check`. Если он подтверждает возможность обновления, `owut upgrade` повторно проверяет изменения и собирает образ с обновлёнными пакетами. Это включает исправления безопасности и обычные обновления. Без изменений, при ошибке или неизвестном результате проверки установка пропускается. Скрипт распознаёт английские сообщения owut 2026.08.30. Принудительная прошивка отключена.
 
+## Расписание и LuCI
+
+Каждые **4 часа** (00:00, 04:00, 08:00, 12:00, 16:00, 20:00) выполняется `owut check -V` для установленной версии. Результат попадает в системный журнал. Это проверка всех пакетов, включая возможные исправления безопасности. [OpenWrt не публикует бюллетень для каждого исправления](https://github.com/openwrt/openwrt/blob/main/SECURITY.md). Скрипт не определяет CVE и не перезагружает роутер при этой проверке.
+
+**Понедельник, 03:00** — установка обновлений в пределах текущей ветки. При совпадении расписаний приоритет у еженедельного задания. Cron запускает диспетчер каждый час. Время местное.
+
+Для установки с интерфейсом скопируйте каталог исходников на роутер с LuCI и запустите там `sh install-luci.sh`. Откройте **System → Automatic OpenWrt updates**. Обе задачи отключаются независимо. Save & Apply сохраняет настройки в `/etc/config/weeklyupgrade`. Скрипт добавляет файлы интерфейса в список сохранения sysupgrade.
+
+Для разработчиков: `sh build-luci.sh` с apk-tools 3 собирает неподписанный APK только с интерфейсом для уже установленного планировщика. Для обычной установки используйте скрипт выше.
+
 ## Why scheduled updates matter
 
-[Five Eyes cyber security agencies](https://www.ncsc.gov.uk/sites/default/files/2026-06/Five-Eyes-cyber-security-agencies-statement-ai-shift.pdf) warn that AI is shortening the time between vulnerability discovery and exploitation. A router can stay online for months without anyone opening its admin page. A weekly check gives owners a predictable maintenance window to apply available fixes, including package fixes released between firmware updates.
+[Five Eyes cyber security agencies](https://www.ncsc.gov.uk/sites/default/files/2026-06/Five-Eyes-cyber-security-agencies-statement-ai-shift.pdf) warn that AI is shortening the time between vulnerability discovery and exploitation. A router can stay online for months without anyone opening its admin page. Checks every four hours flag available package updates. A weekly installation gives owners a predictable maintenance window to apply available fixes, including package fixes released between firmware updates.
 
 Installation can reboot the router and interrupt connectivity. Keep an off-device backup and a recovery plan. For an actively exploited vulnerability, check for a fix immediately rather than waiting for Monday.
 

@@ -1,0 +1,7 @@
+{
+  "luci-app-weekly-upgrade": {
+    "description": "Configure the OpenWrt update schedule",
+    "read": { "uci": ["weeklyupgrade"] },
+    "write": { "uci": ["weeklyupgrade"] }
+  }
+}

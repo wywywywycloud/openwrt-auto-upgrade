@@ -13,7 +13,13 @@ touch /etc/sysupgrade.conf /etc/crontabs/root
 for path in "$dir/" /etc/sysupgrade.conf /etc/crontabs/root /etc/v2raya/ /etc/config/v2raya /etc/v2rayblisc-update/enabled /etc/apk/keys/blisc.pem.pub /etc/apk/repositories.d/v2rayblisc.list; do
     add "$path" /etc/sysupgrade.conf
 done
-add '0 3 * * 1 /etc/weekly-upgrade/run upgrade 2>&1 | logger -t weekly-upgrade' /etc/crontabs/root
+mkdir -p /etc/config
+if [ ! -e /etc/config/weeklyupgrade ]; then
+    printf "config schedule 'main'\n\toption interval '4'\n\toption weekly '1'\n\toption day '1'\n\toption hour '3'\n" >/etc/config/weeklyupgrade
+fi
+add /etc/config/weeklyupgrade /etc/sysupgrade.conf
+sed -i '\|^0 3 \* \* 1 /etc/weekly-upgrade/run upgrade 2>&1 |d' /etc/crontabs/root
+add '0 * * * * /etc/weekly-upgrade/run scheduled 2>&1 | logger -t weekly-upgrade' /etc/crontabs/root
 add '*/5 * * * * [ -f /etc/weekly-upgrade/target ] && /etc/weekly-upgrade/run restore 2>&1 | logger -t weekly-upgrade' /etc/crontabs/root
 /etc/init.d/cron enable
 /etc/init.d/cron restart

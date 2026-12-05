@@ -21,46 +21,74 @@ restore)
     rm -f "$state/target"
     log "Package restore complete"
     exit 0 ;;
-check|upgrade) ;;
+scheduled)
+    get() { uci -q get "weeklyupgrade.main.$1" || echo "$2"; }
+    hour=$(date +%H)
+    hour=${hour#0}
+    if [ "$(get weekly 1)" = 1 ] && [ "$(date +%u)" = "$(get day 1)" ] && [ "$hour" = "$(get hour 3)" ]; then
+        set -- upgrade
+    else
+        interval=$(get interval 4)
+        case "$interval" in 0) exit 0 ;; 1|2|3|4|6|8|12|24) ;; *) exit 2 ;; esac
+        [ $((hour % interval)) = 0 ] || exit 0
+        set -- security
+    fi ;;
+security|check|upgrade) ;;
 *) exit 2 ;;
 esac
 
 echo "$DISTRIB_RELEASE" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
-series=${DISTRIB_RELEASE%.*}
-tmp=$(mktemp /tmp/weekly-versions.XXXXXX)
-if ! wget -q -T 30 -O "$tmp" https://downloads.openwrt.org/.versions.json; then
-    rm -f "$tmp"
-    log "Cannot fetch OpenWrt releases"
-    exit 1
-fi
-versions=$(jsonfilter -i "$tmp" -e '@.versions_list[*]') || versions=
-rm -f "$tmp"
-patch=$(printf '%s\n' "$versions" | awk -F. -v s="$series" 'NF==3 && ($1 "." $2)==s && $3~/^[0-9]+$/ {print $3}' | sort -rn | head -1)
-[ -n "$patch" ] || { log "No stable release for $series"; exit 1; }
-target=$series.$patch
-[ "$patch" -ge "${DISTRIB_RELEASE##*.}" ] || { log "Refusing downgrade"; exit 1; }
 mode=${1:-check}
+if [ "$mode" = security ]; then
+    target=$DISTRIB_RELEASE
+else
+    series=${DISTRIB_RELEASE%.*}
+    tmp=$(mktemp /tmp/weekly-versions.XXXXXX)
+    if ! wget -q -T 30 -O "$tmp" https://downloads.openwrt.org/.versions.json; then
+        rm -f "$tmp"
+        log "Cannot fetch OpenWrt releases"
+        exit 1
+    fi
+    versions=$(jsonfilter -i "$tmp" -e '@.versions_list[*]') || versions=
+    rm -f "$tmp"
+    patch=$(printf '%s\n' "$versions" | awk -F. -v s="$series" 'NF==3 && ($1 "." $2)==s && $3~/^[0-9]+$/ {print $3}' | sort -rn | head -1)
+    [ -n "$patch" ] || { log "No stable release for $series"; exit 1; }
+    target=$series.$patch
+    [ "$patch" -ge "${DISTRIB_RELEASE##*.}" ] || { log "Refusing downgrade"; exit 1; }
+fi
 [ ! -e /etc/v2rayblisc-update/transaction/pending ]
 if [ -f "$state/target" ] && [ "$(cat "$state/target")" = "$DISTRIB_RELEASE" ]; then
     log "Waiting for package restoration"
     exit 1
 fi
 set -- -V "$target"
+remove=
+if apk info -e luci-app-weekly-upgrade >/dev/null; then
+    remove=luci-app-weekly-upgrade/if-installed
+fi
 blisc=0
 if apk info -e v2rayblisc >/dev/null; then
     blisc=1
-    set -- "$@" -r v2rayblisc/if-installed,luci-app-v2rayblisc/if-installed \
+    remove=v2rayblisc/if-installed,luci-app-v2rayblisc/if-installed${remove:+,$remove}
+fi
+[ -z "$remove" ] || set -- "$@" -r "$remove"
+if [ "$blisc" = 1 ]; then
+    set -- "$@" \
         -a owut,ip-full,kmod-nft-tproxy,v2ray-geoip,v2ray-geosite,luci-base
 fi
 log "Checking firmware and packages: $DISTRIB_RELEASE -> $target"
 report=$(owut check "$@" 2>&1) || { echo "$report"; exit 1; }
 echo "$report"
-[ "$mode" = upgrade ] || exit 0
+[ "$mode" != check ] || exit 0
 case "$report" in
     *"There are no changes"*) exit 0 ;;
     *"It is safe to proceed with an upgrade"*) ;;
     *) log "No explicit owut approval, skipping"; exit 1 ;;
 esac
+if [ "$mode" = security ]; then
+    log "Updates available on $target (may include security fixes). Installation deferred to maintenance window."
+    exit 0
+fi
 if [ "$blisc" = 1 ]; then
     [ -s /etc/apk/keys/blisc.pem.pub ]
     [ -s /etc/apk/repositories.d/v2rayblisc.list ]
