@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 app=luci-app-weekly-upgrade
-version=1.2.0-r1
+version=1.2.0-r2
 out=apk/25.12
 : "${SIGN_KEY:?Set SIGN_KEY to the APK signing key path}"
 tmp=$(mktemp -d)

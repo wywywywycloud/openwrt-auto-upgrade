@@ -20,7 +20,9 @@ function validateCron(section, value) {
 return view.extend({
     render: function() {
         const m = new form.Map('weeklyupgrade', _('Automatic OpenWrt updates'),
-            _('Router local time. Both schedules can reboot this router. Full upgrades take priority when schedules overlap.'));
+            _('Router local time. Both schedules can reboot this router. Full upgrades take priority when schedules overlap.') +
+            ' <a href="https://github.com/wywywywycloud/openwrt-auto-upgrade" target="_blank" rel="noopener noreferrer">' +
+            _('Source code on GitHub') + '</a>');
         const s = m.section(form.NamedSection, 'main', 'schedule');
         function schedule(flag, key, title, preset) {
             const toggle = s.option(form.Flag, flag, title);
