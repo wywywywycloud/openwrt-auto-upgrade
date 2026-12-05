@@ -23,15 +23,38 @@ restore)
     exit 0 ;;
 scheduled)
     get() { uci -q get "weeklyupgrade.main.$1" || echo "$2"; }
-    hour=$(date +%H)
-    hour=${hour#0}
-    if [ "$(get weekly 1)" = 1 ] && [ "$(date +%u)" = "$(get day 1)" ] && [ "$hour" = "$(get hour 3)" ]; then
+    now=$(date '+%M %H %d %m %w')
+    due() {
+        printf '%s\n' "$1" | awk -v now="$now" '
+        function field(s,x,low,high,    n,a,i,b,k,j,r,left,right,step,ok) {
+            n=split(s,a,",")
+            for(i=1;i<=n;i++) {
+                if(a[i] !~ /^(\*|[0-9][0-9]?(-[0-9][0-9]?)?)(\/[0-9][0-9]?)?$/) exit 1
+                k=split(a[i],b,"/")
+                step=k==2 ? b[2]+0 : 1
+                j=split(b[1],r,"-")
+                left=b[1]=="*" ? low : r[1]+0
+                right=b[1]=="*" ? high : (j==2 ? r[2]+0 : left)
+                if(!step || left<low || right>high || left>right) exit 1
+                if(x>=left && x<=right && (x-left)%step==0) ok=1
+            }
+            return ok
+        }
+        NF==5 {
+            split(now,t," ")
+            dom=field($3,t[3]+0,1,31)
+            dow=field($5,t[5]+0,0,7)
+            if(t[5]+0==0 && field($5,7,0,7)) dow=1
+            day=($3~/^\*/ || $5~/^\*/) ? dom && dow : dom || dow
+            if(day && field($1,t[1]+0,0,59) && field($2,t[2]+0,0,23) && field($4,t[4]+0,1,12)) print "yes"
+        }' | grep -qx yes
+    }
+    if [ "$(get weekly 1)" = 1 ] && due "$(get release_cron '0 3 * * 1')"; then
         set -- upgrade
-    else
-        interval=$(get interval 4)
-        case "$interval" in 0) exit 0 ;; 1|2|3|4|6|8|12|24) ;; *) exit 2 ;; esac
-        [ $((hour % interval)) = 0 ] || exit 0
+    elif [ "$(get security_enabled 1)" = 1 ] && due "$(get security_cron '0 */4 * * *')"; then
         set -- security
+    else
+        exit 0
     fi ;;
 security|security-preview|check|upgrade) ;;
 *) exit 2 ;;

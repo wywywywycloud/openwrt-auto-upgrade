@@ -19,7 +19,21 @@ if [ ! -e /etc/config/weeklyupgrade ]; then
 fi
 add /etc/config/weeklyupgrade /etc/sysupgrade.conf
 sed -i '\|^0 3 \* \* 1 /etc/weekly-upgrade/run upgrade 2>&1 |d' /etc/crontabs/root
-add '0 * * * * /etc/weekly-upgrade/run scheduled 2>&1 | logger -t weekly-upgrade' /etc/crontabs/root
+if ! uci -q get weeklyupgrade.main.security_cron >/dev/null; then
+    interval=$(uci -q get weeklyupgrade.main.interval || echo 4)
+    enabled=1
+    case "$interval" in 0) enabled=0; interval=4 ;; 1|2|3|4|6|8|12|24) ;; *) interval=4 ;; esac
+    uci set weeklyupgrade.main.security_enabled="$enabled"
+    uci set weeklyupgrade.main.security_cron="0 */$interval * * *"
+fi
+if ! uci -q get weeklyupgrade.main.release_cron >/dev/null; then
+    hour=$(uci -q get weeklyupgrade.main.hour || echo 3)
+    day=$(uci -q get weeklyupgrade.main.day || echo 1)
+    uci set weeklyupgrade.main.release_cron="0 $hour * * $day"
+fi
+uci commit weeklyupgrade
+sed -i '\|^0 \* \* \* \* /etc/weekly-upgrade/run scheduled |d' /etc/crontabs/root
+add '* * * * * /etc/weekly-upgrade/run scheduled 2>&1 | logger -t weekly-upgrade' /etc/crontabs/root
 add '*/5 * * * * [ -f /etc/weekly-upgrade/target ] && /etc/weekly-upgrade/run restore 2>&1 | logger -t weekly-upgrade' /etc/crontabs/root
 /etc/init.d/cron enable
 /etc/init.d/cron restart

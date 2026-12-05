@@ -2,33 +2,41 @@
 'require view';
 'require form';
 
+function validateCron(section, value) {
+    const fields = value.trim().split(/\s+/);
+    const valid = fields.length === 5 && fields.every((field, i) =>
+        field.split(',').every(item => {
+            const m = /^(\*|\d{1,2})(?:-(\d{1,2}))?(?:\/(\d{1,2}))?$/.exec(item);
+            if (!m || m[3] != null && Number(m[3]) === 0)
+                return false;
+            if (m[1] === '*')
+                return !m[2];
+            const a = Number(m[1]), b = Number(m[2] || m[1]);
+            return a >= [0, 0, 1, 1, 0][i] && a <= b && b <= [59, 23, 31, 12, 7][i];
+        }));
+    return valid && !/[\r\n]/.test(value) || _('Enter five numeric cron fields. Example: 30 2 * * 1-5');
+}
+
 return view.extend({
     render: function() {
         const m = new form.Map('weeklyupgrade', _('Automatic OpenWrt updates'),
-            _('Schedules use router local time. Both schedules can reboot this router.'));
+            _('Router local time. Both schedules can reboot this router. Full upgrades take priority when schedules overlap.'));
         const s = m.section(form.NamedSection, 'main', 'schedule');
-        let o = s.option(form.ListValue, 'interval', _('Security and package checks'),
-            _('A matching security fix triggers an image upgrade on the installed release. This may update other packages and reboot the router at any check.'));
-        o.value('0', _('Disabled'));
-        for (const h of [1, 2, 3, 4, 6, 8, 12, 24])
-            o.value(String(h), h === 1 ? _('Hourly') : _('Every %s hours').format(h));
-        o.default = '4';
-        o.rmempty = false;
-        o = s.option(form.Flag, 'weekly', _('Install firmware and package updates weekly'));
-        o.default = '1';
-        o.rmempty = false;
-        o = s.option(form.ListValue, 'day', _('Day of week'));
-        [_('Monday'), _('Tuesday'), _('Wednesday'), _('Thursday'), _('Friday'), _('Saturday'), _('Sunday')]
-            .forEach((day, i) => o.value(String(i + 1), day));
-        o.default = '1';
-        o.depends('weekly', '1');
-        o.retain = true;
-        o = s.option(form.ListValue, 'hour', _('Installation time'));
-        for (let h = 0; h < 24; h++)
-            o.value(String(h), ('0' + h).slice(-2) + ':00');
-        o.default = '3';
-        o.depends('weekly', '1');
-        o.retain = true;
+        function schedule(flag, key, title, preset) {
+            const toggle = s.option(form.Flag, flag, title);
+            toggle.default = '1';
+            toggle.rmempty = false;
+            const input = s.option(form.Value, key, _('Cron expression'),
+                _('Minute · Hour · Day of month · Month · Day of week (0 or 7 = Sunday)'));
+            input.default = preset;
+            input.placeholder = preset;
+            input.validate = validateCron;
+            input.rmempty = false;
+            input.retain = true;
+            input.depends(flag, '1');
+        }
+        schedule('security_enabled', 'security_cron', _('Install matching security fixes'), '0 */4 * * *');
+        schedule('weekly', 'release_cron', _('Install firmware and package updates'), '0 3 * * 1');
         return m.render();
     }
 });
