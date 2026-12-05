@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 app=luci-app-weekly-upgrade
-version=1.2.0-r2
+version=1.3.0-r1
 out=apk/25.12
 : "${SIGN_KEY:?Set SIGN_KEY to the APK signing key path}"
 tmp=$(mktemp -d)
@@ -31,7 +31,7 @@ rm -f /tmp/luci-indexcache*
 EOF
 cat >"$tmp/del" <<'EOF'
 #!/bin/sh
-sed -i '\| /etc/weekly-upgrade/run scheduled |d;\| /etc/weekly-upgrade/run restore |d' /etc/crontabs/root
+sed -i '\| /etc/weekly-upgrade/run scheduled |d' /etc/crontabs/root
 rm -f /etc/weekly-upgrade/run /tmp/luci-indexcache*
 /etc/init.d/cron restart
 /etc/init.d/rpcd reload
@@ -40,7 +40,7 @@ apk mkpkg --sign "$SIGN_KEY" -I name:$app -I version:$version -I arch:noarch \
     -I "depends:luci-base owut jsonfilter busybox" -I "description:Scheduled OpenWrt upgrades and LuCI settings" \
     -s pre-install:"$tmp/pre" -s post-install:"$tmp/post" -s post-upgrade:"$tmp/post" -s post-deinstall:"$tmp/del" \
     -F "$stage" -o "$out/$app-$version.apk"
-cp "$SIGN_KEY.pub" "$out/blisc.pem.pub"
+cp "$SIGN_KEY.pub" "$out/weekly-upgrade.pem.pub"
 cd "$out"
 apk --keys-dir "$PWD" mkndx --sign "$SIGN_KEY" -o packages.adb "$app-$version.apk"
-sha256sum blisc.pem.pub packages.adb "$app-$version.apk" > SHA256SUMS
+sha256sum weekly-upgrade.pem.pub packages.adb "$app-$version.apk" > SHA256SUMS

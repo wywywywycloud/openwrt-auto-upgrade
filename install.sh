@@ -10,7 +10,7 @@ cp weekly-upgrade "$dir/run"
 chmod 700 "$dir/run"
 add() { grep -Fxq "$1" "$2" || printf '\n%s\n' "$1" >> "$2"; }
 touch /etc/sysupgrade.conf /etc/crontabs/root
-for path in "$dir/" /etc/sysupgrade.conf /etc/crontabs/root /etc/v2raya/ /etc/config/v2raya /etc/v2rayblisc-update/enabled /etc/apk/keys/blisc.pem.pub /etc/apk/repositories.d/v2rayblisc.list; do
+for path in "$dir/" /etc/sysupgrade.conf /etc/crontabs/root; do
     add "$path" /etc/sysupgrade.conf
 done
 mkdir -p /etc/config
@@ -34,6 +34,6 @@ fi
 uci commit weeklyupgrade
 sed -i '\|^0 \* \* \* \* /etc/weekly-upgrade/run scheduled |d' /etc/crontabs/root
 add '* * * * * /etc/weekly-upgrade/run scheduled 2>&1 | logger -t weekly-upgrade' /etc/crontabs/root
-add '*/5 * * * * [ -f /etc/weekly-upgrade/target ] && /etc/weekly-upgrade/run restore 2>&1 | logger -t weekly-upgrade' /etc/crontabs/root
+sed -i '\| /etc/weekly-upgrade/run restore |d' /etc/crontabs/root
 /etc/init.d/cron enable
 /etc/init.d/cron restart

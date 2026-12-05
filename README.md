@@ -9,7 +9,7 @@ Schedule firmware and package updates on OpenWrt 25.12.x with [owut](https://git
 | Security fixes on the installed release | `0 */4 * * *` | Every four hours starting at midnight |
 | Firmware and package upgrades | `0 3 * * 1` | Monday at 03:00 |
 
-The [OpenWrt packages proposal](https://github.com/openwrt/packages/pull/31582) covers a standalone scheduler. It disables both jobs by default and excludes the LuCI app and third-party package recovery.
+The [OpenWrt packages proposal](https://github.com/openwrt/packages/pull/31582) covers a standalone scheduler. It disables both jobs by default and excludes the LuCI app.
 
 ## Install the signed APK
 
@@ -19,9 +19,9 @@ Run the following as root over SSH. It adds a third-party signing key and packag
 (
 set -e
 feed=https://raw.githubusercontent.com/wywywywycloud/openwrt-auto-upgrade/main/apk/25.12
-wget -O /tmp/weekly-key "$feed/blisc.pem.pub"
+wget -O /tmp/weekly-key "$feed/weekly-upgrade.pem.pub"
 echo '5add20097e2f769ba46b97eeee65ad400feb9a3ec34eeeb630504729a519499c  /tmp/weekly-key' | sha256sum -c -
-cp /tmp/weekly-key /etc/apk/keys/blisc.pem.pub
+cp /tmp/weekly-key /etc/apk/keys/weekly-upgrade.pem.pub
 echo "$feed/packages.adb" > /etc/apk/repositories.d/weekly-upgrade.list
 apk update
 apk add luci-app-weekly-upgrade
@@ -59,9 +59,7 @@ Running `/etc/weekly-upgrade/run upgrade` can flash firmware immediately. Keep t
 
 ## Third-party packages
 
-If v2rayBLISC is installed, the scheduler checks its signed feed, requests dependencies in the image and preserves the configuration, database, public key and feed address. An active `v2raya_guard` table blocks unattended flashing. After reboot, a recovery job retries installation every five minutes until it succeeds. Other unofficial packages may prevent image generation.
-
-**Clients may connect directly until VPN recovery completes.** If the network or feed is unavailable, the VPN can remain offline.
+The scheduler excludes only its own LuCI package from the image request. It leaves all other packages to owut. If the image builder cannot provide a package, unattended upgrades may be blocked. Check the report before proceeding. The scheduler does not reinstall third-party software or restart its services after a reboot.
 
 ## Build and test
 
@@ -69,4 +67,4 @@ For source installs, copy the repository to the router, review the scripts and r
 
 To build the signed APK with apk-tools 3, set `SIGN_KEY` to the absolute path of your private key and place the public key alongside it with the suffix `.pub`. Run `sh build-luci.sh`.
 
-Run `sh test.sh` on OpenWrt for simulated upgrade decisions. Testing covered installation, scheduling and backup file selection on a Netis NX31 and cron editing on a Cudy TR3000 v1 running OpenWrt 25.12.6. End-to-end unattended flashing and recovery remain unverified.
+Run `sh test.sh` on OpenWrt for simulated upgrade decisions. Testing covered installation, scheduling and backup file selection on a Netis NX31 and cron editing on a Cudy TR3000 v1 running OpenWrt 25.12.6. End-to-end unattended flashing remain unverified.

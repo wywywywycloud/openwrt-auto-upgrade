@@ -2,25 +2,11 @@
 set -eu
 umask 077
 . /etc/openwrt_release
-state=/etc/weekly-upgrade
 log() { logger -t weekly-upgrade "$*"; echo "$*"; }
 exec 9>/var/lock/weekly-upgrade.lock
 flock -n 9 || exit 0
 trap 'rc=$?; if [ "$rc" != 0 ]; then log "Failed ($rc), see logread"; fi' EXIT
 case "${1:-check}" in
-restore)
-    [ ! -e /tmp/weekly-upgrade-installing ] || exit 0
-    [ -f "$state/target" ] || exit 0
-    [ "$(cat "$state/target")" = "$DISTRIB_RELEASE" ] || exit 0
-    log "Restoring signed v2rayBLISC packages"
-    apk --update-cache add v2rayblisc luci-app-v2rayblisc
-    if [ "$(uci -q get v2raya.config.enabled || :)" = 1 ]; then
-        /etc/init.d/v2raya enable
-        /etc/init.d/v2raya restart
-    fi
-    rm -f "$state/target"
-    log "Package restore complete"
-    exit 0 ;;
 scheduled)
     get() { uci -q get "weeklyupgrade.main.$1" || echo "$2"; }
     now=$(date '+%M %H %d %m %w')
@@ -79,25 +65,9 @@ else
     target=$series.$patch
     [ "$patch" -ge "${DISTRIB_RELEASE##*.}" ] || { log "Refusing downgrade"; exit 1; }
 fi
-[ ! -e /etc/v2rayblisc-update/transaction/pending ]
-if [ -f "$state/target" ] && [ "$(cat "$state/target")" = "$DISTRIB_RELEASE" ]; then
-    log "Waiting for package restoration"
-    exit 1
-fi
 set -- -V "$target"
-remove=
 if apk info -e luci-app-weekly-upgrade >/dev/null; then
-    remove=luci-app-weekly-upgrade/if-installed
-fi
-blisc=0
-if apk info -e v2rayblisc >/dev/null; then
-    blisc=1
-    remove=v2rayblisc/if-installed,luci-app-v2rayblisc/if-installed${remove:+,$remove}
-fi
-[ -z "$remove" ] || set -- "$@" -r "$remove"
-if [ "$blisc" = 1 ]; then
-    set -- "$@" \
-        -a owut,ip-full,kmod-nft-tproxy,v2ray-geoip,v2ray-geosite,luci-base
+    set -- "$@" -r luci-app-weekly-upgrade/if-installed
 fi
 log "Checking firmware and packages: $DISTRIB_RELEASE -> $target"
 case "$mode" in security*) set -- "$@" -v ;; esac
@@ -161,27 +131,5 @@ case "$mode" in security*)
     [ "$mode" != security-preview ] || exit 0
     ;;
 esac
-if [ "$blisc" = 1 ]; then
-    [ -s /etc/apk/keys/blisc.pem.pub ]
-    [ -s /etc/apk/repositories.d/v2rayblisc.list ]
-    if nft list table inet v2raya_guard >/dev/null 2>&1; then
-        log "Active forwarding guard: unattended flash deferred"
-        exit 1
-    fi
-    apk --update-cache fetch --stdout v2rayblisc luci-app-v2rayblisc >/dev/null
-    # Only arm recovery after owut verifies the image, even for the same release.
-    hook=$(mktemp /tmp/weekly-hook.XXXXXX)
-    printf '#!/bin/sh\nset -e\ntouch /tmp/weekly-upgrade-installing\necho %s > %s/target\n' "$target" "$state" > "$hook"
-    chmod 700 "$hook"
-    set -- "$@" -p "$hook"
-fi
 log "Starting owut for $target"
-rc=0
-owut upgrade "$@" || rc=$?
-if [ "$blisc" = 1 ]; then
-    rm -f "$hook"
-    if [ "$rc" != 0 ] && [ -e /tmp/weekly-upgrade-installing ]; then
-        rm -f "$state/target" /tmp/weekly-upgrade-installing
-    fi
-fi
-exit "$rc"
+owut upgrade "$@"
