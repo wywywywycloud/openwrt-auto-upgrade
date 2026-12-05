@@ -2,6 +2,18 @@
 
 Автоматическое обновление стабильной прошивки OpenWrt 25.12.x через штатный owut. По понедельникам в 03:00 по часам роутера cron проверяет [список релизов OpenWrt](https://downloads.openwrt.org/.versions.json). Для последней стабильной версии той же ветки owut запрашивает образ у Attended Sysupgrade, проверяет его и запускает установку с перезагрузкой. Даже при той же версии прошивки выполняется `owut check`. Если он подтверждает возможность обновления, `owut upgrade` повторно проверяет изменения и собирает образ с обновлёнными пакетами. Это включает исправления безопасности и обычные обновления. Без изменений, при ошибке или неизвестном результате проверки установка пропускается. Скрипт распознаёт английские сообщения owut 2026.08.30. Принудительная прошивка отключена.
 
+## Why scheduled updates matter
+
+[Five Eyes cyber security agencies](https://www.ncsc.gov.uk/sites/default/files/2026-06/Five-Eyes-cyber-security-agencies-statement-ai-shift.pdf) warn that AI is shortening the time between vulnerability discovery and exploitation. A router can stay online for months without anyone opening its admin page. A weekly check gives owners a predictable maintenance window to apply available fixes, including package fixes released between firmware updates.
+
+Installation can reboot the router and interrupt connectivity. Keep an off-device backup and a recovery plan. For an actively exploited vulnerability, check for a fix immediately rather than waiting for Monday.
+
+## Зачем обновлять по расписанию
+
+По оценке служб кибербезопасности Five Eyes, ИИ помогает злоумышленникам быстрее переходить от обнаружения уязвимости к её эксплуатации. Роутер может работать месяцами, пока владелец ни разу не зайдёт в панель управления. Еженедельная проверка помогает вовремя установить доступные исправления, в том числе обновления пакетов между выпусками прошивки.
+
+Если уязвимость уже используют в атаках, проверьте наличие исправления сразу, не дожидаясь понедельника.
+
 ## Установка
 
 Требуются OpenWrt 25.12.x, apk, owut, flock, jsonfilter, wget с доверенными сертификатами, cron, рабочий интернет и точное системное время. Сначала сохраните резервную копию конфигурации на другом устройстве. Проверьте часовой пояс командой `date`. Установщик его не меняет.
