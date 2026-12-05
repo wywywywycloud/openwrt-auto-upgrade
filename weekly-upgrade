@@ -9,6 +9,7 @@ flock -n 9 || exit 0
 trap 'rc=$?; if [ "$rc" != 0 ]; then log "Failed ($rc), see logread"; fi' EXIT
 case "${1:-check}" in
 restore)
+    [ ! -e /tmp/weekly-upgrade-installing ] || exit 0
     [ -f "$state/target" ] || exit 0
     [ "$(cat "$state/target")" = "$DISTRIB_RELEASE" ] || exit 0
     log "Restoring signed v2rayBLISC packages"
@@ -37,19 +38,30 @@ rm -f "$tmp"
 patch=$(printf '%s\n' "$versions" | awk -F. -v s="$series" 'NF==3 && ($1 "." $2)==s && $3~/^[0-9]+$/ {print $3}' | sort -rn | head -1)
 [ -n "$patch" ] || { log "No stable release for $series"; exit 1; }
 target=$series.$patch
-if [ "$patch" -le "${DISTRIB_RELEASE##*.}" ]; then
-    log "Already current: $DISTRIB_RELEASE"
-    exit 0
-fi
-log "Available: $DISTRIB_RELEASE -> $target"
-[ "${1:-check}" = upgrade ] || exit 0
+[ "$patch" -ge "${DISTRIB_RELEASE##*.}" ] || { log "Refusing downgrade"; exit 1; }
+mode=${1:-check}
 [ ! -e /etc/v2rayblisc-update/transaction/pending ]
 if [ -f "$state/target" ] && [ "$(cat "$state/target")" = "$DISTRIB_RELEASE" ]; then
     log "Waiting for package restoration"
     exit 1
 fi
-set -- upgrade -V "$target"
+set -- -V "$target"
+blisc=0
 if apk info -e v2rayblisc >/dev/null; then
+    blisc=1
+    set -- "$@" -r v2rayblisc/if-installed,luci-app-v2rayblisc/if-installed \
+        -a owut,ip-full,kmod-nft-tproxy,v2ray-geoip,v2ray-geosite,luci-base
+fi
+log "Checking firmware and packages: $DISTRIB_RELEASE -> $target"
+report=$(owut check "$@" 2>&1) || { echo "$report"; exit 1; }
+echo "$report"
+[ "$mode" = upgrade ] || exit 0
+case "$report" in
+    *"There are no changes"*) exit 0 ;;
+    *"It is safe to proceed with an upgrade"*) ;;
+    *) log "No explicit owut approval, skipping"; exit 1 ;;
+esac
+if [ "$blisc" = 1 ]; then
     [ -s /etc/apk/keys/blisc.pem.pub ]
     [ -s /etc/apk/repositories.d/v2rayblisc.list ]
     if nft list table inet v2raya_guard >/dev/null 2>&1; then
@@ -57,9 +69,19 @@ if apk info -e v2rayblisc >/dev/null; then
         exit 1
     fi
     apk --update-cache fetch --stdout v2rayblisc luci-app-v2rayblisc >/dev/null
-    echo "$target" > "$state/target"
-    set -- "$@" -r v2rayblisc/if-installed,luci-app-v2rayblisc/if-installed \
-        -a owut,ip-full,kmod-nft-tproxy,v2ray-geoip,v2ray-geosite,luci-base
+    # Only arm recovery after owut verifies the image, even for the same release.
+    hook=$(mktemp /tmp/weekly-hook.XXXXXX)
+    printf '#!/bin/sh\nset -e\ntouch /tmp/weekly-upgrade-installing\necho %s > %s/target\n' "$target" "$state" > "$hook"
+    chmod 700 "$hook"
+    set -- "$@" -p "$hook"
 fi
 log "Starting owut for $target"
-owut "$@"
+rc=0
+owut upgrade "$@" || rc=$?
+if [ "$blisc" = 1 ]; then
+    rm -f "$hook"
+    if [ "$rc" != 0 ] && [ -e /tmp/weekly-upgrade-installing ]; then
+        rm -f "$state/target" /tmp/weekly-upgrade-installing
+    fi
+fi
+exit "$rc"

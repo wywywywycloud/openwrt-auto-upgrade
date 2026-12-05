@@ -5,24 +5,52 @@ tmp=$(mktemp -d)
 cd "$tmp"
 echo 'DISTRIB_RELEASE=25.12.6' >release
 sed -e 's|^\. /etc/openwrt_release|. ./release|' -e 's|^state=.*|state=.|' \
-    -e 's|^owut .*|echo "$@" >called|' -e 's|/var/lock/|./|' \
+    -e 's|/tmp/weekly-upgrade-installing|./installing|g' -e 's|/var/lock/|./|' \
     -e 's|^    apk --update-cache .*|    :|' -e 's|^if apk info .*|if true; then|' \
     -e 's|^    if nft .*|    if false; then|' -e '/^    \[ -s \/etc\/apk/d' \
     -e 's|^if ! wget .*|if ! cp response "$tmp"; then|' "$OLDPWD/weekly-upgrade" >run
+cat >owut <<'EOF'
+#!/bin/sh
+echo "$@" >>calls
+case "$1" in
+check) cat verdict; exit 0 ;;
+upgrade)
+    for arg in "$@"; do hook=$arg; done
+    test -x "$hook" || exit 1
+    sh "$hook"
+    ;;
+esac
+EOF
+chmod +x owut
+export PATH="$PWD:$PATH"
+echo "There are no changes, upgrade not necessary" >verdict
 echo '{"versions_list":["26.01.0","25.12.7-rc1","25.12.6","25.12.5"]}' >response
 sh run upgrade
-test ! -f called
+grep -q '^check -V 25.12.6 ' calls
+test "$(wc -l <calls)" -eq 1
+test ! -f target
+echo "It is safe to proceed with an upgrade" >verdict
+sh run upgrade
+grep -q '^upgrade -V 25.12.6 ' calls
+test "$(cat target)" = 25.12.6
+rm target installing calls
+echo "Checks reveal package downgrades" >verdict
+if sh run upgrade; then exit 1; fi
+test ! -f target
+rm calls
+echo "It is safe to proceed with an upgrade" >verdict
 echo '{"versions_list":["26.01.0","25.12.7","25.12.10"]}' >response
 sh run check
-test ! -f called
+test "$(wc -l <calls)" -eq 1
+test ! -f target
 sh run upgrade
-grep -q '^upgrade -V 25.12.10 -r v2rayblisc' called
+grep -q '^upgrade -V 25.12.10 -r v2rayblisc' calls
 test "$(cat target)" = 25.12.10
-rm called
+rm calls
 echo '{}' >response
 if sh run upgrade; then exit 1; fi
-test ! -f called
-rm run response target release weekly-upgrade.lock
+test ! -f calls
+rm owut verdict installing run response target release weekly-upgrade.lock
 cd /
 rmdir "$tmp"
 echo PASS
