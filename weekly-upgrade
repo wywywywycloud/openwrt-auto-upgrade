@@ -1,16 +1,24 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 set -eu
 umask 077
+case "${1:-check}" in
+    --version) echo 'weekly-upgrade 2.0.0'; exit 0 ;;
+    --help|-h) echo 'weekly-upgrade [check|prepare|packages|security|security-preview|scheduled]'; exit 0 ;;
+    check|prepare|packages|security|security-preview|scheduled) ;;
+    *) echo 'Unknown command. Use --help. No automatic installation.' >&2; exit 2 ;;
+esac
 . /etc/openwrt_release
-log() { logger -t weekly-upgrade "$*"; echo "$*"; }
+fail() { echo "$*" >&2; exit 1; }
 exec 9>/var/lock/weekly-upgrade.lock
 flock -n 9 || exit 0
-trap 'rc=$?; if [ "$rc" != 0 ]; then log "Failed ($rc), see logread"; fi' EXIT
-case "${1:-check}" in
-scheduled)
-    get() { uci -q get "weeklyupgrade.main.$1" || echo "$2"; }
+get() { uci -q get "weeklyupgrade.main.$1" || echo "$2"; }
+mode=${1:-check}
+if [ "$mode" = scheduled ]; then
     now=$(date '+%M %H %d %m %w')
     due() {
+        case "$1" in *'
+'*) return 1 ;; esac
         printf '%s\n' "$1" | awk -v now="$now" '
         function field(s,x,low,high,    n,a,i,b,k,j,r,left,right,step,ok) {
             n=split(s,a,",")
@@ -35,101 +43,159 @@ scheduled)
             if(day && field($1,t[1]+0,0,59) && field($2,t[2]+0,0,23) && field($4,t[4]+0,1,12)) print "yes"
         }' | grep -qx yes
     }
-    if [ "$(get weekly 1)" = 1 ] && due "$(get release_cron '0 3 * * 1')"; then
-        set -- upgrade
-    elif [ "$(get security_enabled 1)" = 1 ] && due "$(get security_cron '0 */4 * * *')"; then
-        set -- security
+    if [ "$(get weekly 0)" = 1 ] && due "$(get release_cron '0 3 * * 1')"; then
+        mode=prepare
+    elif [ "$(get packages_enabled 0)" = 1 ] && due "$(get packages_cron '0 3 * * 4')"; then
+        mode=packages
+    elif [ "$(get security_enabled 0)" = 1 ] && due "$(get security_cron '0 */4 * * *')"; then
+        mode=security
     else
         exit 0
-    fi ;;
-security|security-preview|check|upgrade) ;;
-*) exit 2 ;;
-esac
-
-echo "$DISTRIB_RELEASE" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
-mode=${1:-check}
-if [ "$mode" = security ] || [ "$mode" = security-preview ]; then
-    target=$DISTRIB_RELEASE
-else
-    series=${DISTRIB_RELEASE%.*}
-    tmp=$(mktemp /tmp/weekly-versions.XXXXXX)
-    if ! wget -q -T 30 -O "$tmp" https://downloads.openwrt.org/.versions.json; then
-        rm -f "$tmp"
-        log "Cannot fetch OpenWrt releases"
-        exit 1
     fi
-    versions=$(jsonfilter -i "$tmp" -e '@.versions_list[*]') || versions=
-    rm -f "$tmp"
-    patch=$(printf '%s\n' "$versions" | awk -F. -v s="$series" 'NF==3 && ($1 "." $2)==s && $3~/^[0-9]+$/ {print $3}' | sort -rn | head -1)
-    [ -n "$patch" ] || { log "No stable release for $series"; exit 1; }
+fi
+
+echo "$DISTRIB_RELEASE" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || fail 'Stable releases only'
+server=$(uci -q get 'attendedsysupgrade.@server[0].url' || :)
+case "$server" in ''|https://sysupgrade.openwrt.org|https://sysupgrade.openwrt.org/) ;; *) fail 'Only the official ASU server is supported' ;; esac
+# Avoid silently inheriting package changes, force flags or a private init script.
+if uci -q show 'attendedsysupgrade.@owut[0]' | grep -Eq '^attendedsysupgrade\.[^.]+\.'; then
+    fail 'Custom owut settings require manual review'
+fi
+stage=/tmp/weekly-upgrade
+if [ -e "$stage" ] && [ "$mode" != check ] && [ "$mode" != security-preview ]; then
+    echo "Review or clear $stage before preparing another image"
+    exit 0
+fi
+work=$(mktemp -d /tmp/weekly-check-XXXXXX)
+partial=
+cleanup() {
+    rm -rf "$work"
+    if [ -n "$partial" ]; then rm -rf "$stage"; fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+target=$DISTRIB_RELEASE
+series=${target%.*}
+if [ "$mode" != packages ]; then
+    uclient-fetch -q -T 30 -O "$work/releases" https://downloads.openwrt.org/.versions.json
+    jsonfilter -i "$work/releases" -e '@.versions_list[*]' > "$work/versions"
+    patch=$(awk -F. -v s="$series" 'NF==3 && ($1 "." $2)==s && $3~/^[0-9]+$/ {print $3}' "$work/versions" | sort -rn | head -1)
+    [ -n "$patch" ] && [ "$patch" -ge "${target##*.}" ] || fail 'Missing release or downgrade'
     target=$series.$patch
-    [ "$patch" -ge "${DISTRIB_RELEASE##*.}" ] || { log "Refusing downgrade"; exit 1; }
 fi
+local_ui=
 set -- -V "$target"
-if apk info -e luci-app-weekly-upgrade >/dev/null; then
-    set -- "$@" -r luci-app-weekly-upgrade/if-installed
+# The separately distributed UI keeps its scheduler and UI files in the backup.
+if [ "$0" = /etc/weekly-upgrade/run ] && apk info -e luci-app-weekly-upgrade >/dev/null; then
+    echo 'Local LuCI scheduler excluded from ASU. Reinstall its APK after flashing.'
+    local_ui=luci-app-weekly-upgrade
+    set -- "$@" -r luci-app-weekly-upgrade
 fi
-log "Checking firmware and packages: $DISTRIB_RELEASE -> $target"
-case "$mode" in security*) set -- "$@" -v ;; esac
-report=$(owut check "$@" 2>&1) || { echo "$report"; exit 1; }
-echo "$report"
+echo "Checking $DISTRIB_RELEASE -> $target"
+owut check "$@" -v >"$work/report" 2>&1 || { cat "$work/report"; exit 1; }
+cat "$work/report"
 [ "$mode" != check ] || exit 0
-case "$report" in
-    *"There are no changes"*) exit 0 ;;
-    *"It is safe to proceed with an upgrade"*) ;;
-    *) log "No explicit owut approval, skipping"; exit 1 ;;
+case "$(tail -n 1 "$work/report")" in
+    "There are no changes"*) exit 0 ;;
+    "It is safe to proceed with an upgrade") ;;
+    *) fail 'No explicit owut approval' ;;
 esac
 case "$mode" in security*)
-    # Only use evidence from the official branch for the installed source package.
-    work=$(mktemp -d /tmp/weekly-security.XXXXXX)
-    printf '%s\n' "$report" | awk '/^Package version changes:/{p=1;next} p && !/^  /{exit} p && NF==3 {print $1,$2,$3}' > "$work/changes"
-    branch=openwrt-${DISTRIB_RELEASE%.*}
-    hit=
-    while read -r pkg old new; do
-        case "$pkg" in ''|-*|*[!a-zA-Z0-9+_.-]*) continue ;; esac
-        case "$new" in *-r[0-9]*) ;; *) continue ;; esac
-        [ "$(apk version -t "$old" "$new")" = '<' ] || continue
-        info=$(apk query --installed --fields version,origin "$pkg" 2>/dev/null) || continue
-        printf '%s\n' "$info" | grep -Fxq "Version: $old" || continue
-        origin=$(printf '%s\n' "$info" | sed -n 's/^Origin: //p')
-        case "$origin" in *..*|*[!a-zA-Z0-9+_./-]*) continue ;; esac
-        case "$origin" in
-            feeds/base/*) repo=openwrt; path=package/${origin#feeds/base/} ;;
-            feeds/packages/feeds/packages/*) repo=packages; path=${origin#feeds/packages/feeds/packages/} ;;
-            *) continue ;;
-        esac
-        grep -Fqx "$origin $old $new" "$work/seen" 2>/dev/null && continue
-        echo "$origin $old $new" >> "$work/seen"
-        wget -q -T 12 -O "$work/list" "https://api.github.com/repos/openwrt/$repo/commits?sha=$branch&path=$path&per_page=5" || continue
-        i=0
-        for sha in $(jsonfilter -i "$work/list" -e '@[*].sha'); do
-            msg=$(jsonfilter -i "$work/list" -e "@[$i].commit.message") || break
-            i=$((i+1))
-            case "$sha" in *[!0-9a-f]*) continue ;; esac
-            [ "${#sha}" = 40 ] || continue
-            printf '%s\n' "$msg" | head -1 | grep -Eiq '(fix|patch|backport|address|resolve|cherrypick).*(CVE|vuln|security|GHSA)|security (fix|update)|CVE-[0-9]{4}-[0-9]+' || continue
-            wget -q -T 12 -O "$work/mk" "https://raw.githubusercontent.com/openwrt/$repo/$sha/$path/Makefile" || continue
-            ver=$(sed -n 's/^PKG_VERSION:=[[:space:]]*//p' "$work/mk")
-            case "$ver" in *'$(PKG_UPSTREAM_VERSION)'*) ver=$(sed -n 's/^PKG_UPSTREAM_VERSION:=//p' "$work/mk") ;; esac
-            rev=$(sed -n 's/^PKG_RELEASE:=[[:space:]]*//p' "$work/mk")
-            case "$rev" in ''|*[!0-9]*) continue ;; esac
-            [ "$ver" = "${new%-r*}" ] || continue
-            fixed=$ver-r$rev
+    for repo in openwrt packages; do
+        uclient-fetch -q -T 30 -O "$work/$repo" "https://api.github.com/repos/openwrt/$repo/security-advisories?per_page=30"
+    done
+    # Only accept explicit, same-series OpenWrt bounds or exact APK revisions.
+    ucode -e '
+        import { readfile } from "fs";
+        for (let path in ARGV) {
+            let entries = json(readfile(path));
+            if (type(entries) != "array") die("Invalid advisory list");
+            for (let a in entries) {
+                if (a.state != "published" || a.withdrawn_at ||
+                    !match(a.ghsa_id, /^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/)) continue;
+                for (let v in a.vulnerabilities) {
+                    let p = v.package?.name, f = v.patched_versions, r = v.vulnerable_version_range;
+                    if (type(f) != "string" || type(r) != "string") continue;
+                    if (p == "OpenWrt" && path == ARGV[0] &&
+                        match(f, /^[0-9]+\.[0-9]+\.[0-9]+$/) && r == "< " + f)
+                        print(a.ghsa_id, " firmware ", f, "\n");
+                    else if (match(p, /^[a-z0-9][a-z0-9+_.-]*$/) &&
+                        match(f, /^[0-9][a-zA-Z0-9._~+-]*-r[0-9]+$/) &&
+                        match(r, /^=?[0-9][a-zA-Z0-9._~+-]*-r[0-9]+$/))
+                        print(a.ghsa_id, " package ", p, " ", replace(r, /^=/, ""), " ", f, "\n");
+                }
+            }
+        }
+    ' "$work/openwrt" "$work/packages" >"$work/fixes"
+    match=
+    while read -r id kind name old fixed; do
+        if [ "$kind" = firmware ]; then
+            [ "${name%.*}" = "$series" ] && [ "${name##*.}" -gt "${DISTRIB_RELEASE##*.}" ] &&
+                [ "${name##*.}" -le "${target##*.}" ] || continue
+        else
+            awk -v p="$name" -v o="$old" -v f="$fixed" '
+                /^Package version changes:/ {active=1;next}
+                !/^  / {active=0}
+                active && NF==3 && $1==p && $2==o && $3==f {found=1}
+                END {exit !found}' "$work/report" || continue
             [ "$(apk version -t "$old" "$fixed")" = '<' ] || continue
-            [ "$(apk version -t "$fixed" "$new")" != '>' ] || continue
-            hit="$pkg $old -> $new (fix $fixed, openwrt/$repo@$sha)"
-            break 2
-        done
-    done < "$work/changes"
-    rm -f "$work/changes" "$work/list" "$work/mk" "$work/seen"
-    rmdir "$work"
-    if [ -z "$hit" ]; then
-        log "No matching security fix confirmed; deferring to weekly upgrade"
-        exit 0
-    fi
-    log "Security upgrade: $hit"
-    [ "$mode" != security-preview ] || exit 0
-    ;;
+        fi
+        match="$id $kind $name $old $fixed"
+        break
+    done <"$work/fixes"
+    [ -n "$match" ] || { echo 'No unambiguous advisory match in checked records'; exit 0; }
+    echo "Security advisory: $match. Other changes may be included."
+    [ "$mode" != security-preview ] || exit 0 ;;
 esac
-log "Starting owut for $target"
-owut upgrade "$@"
+
+# Leave headroom for network services and the in-memory configuration backup.
+awk '/^MemAvailable:/ {ok=$2>=65536} END {exit !ok}' /proc/meminfo || fail 'Low available memory'
+df -Pk /tmp | awk 'NR==2 {ok=$4>=65536} END {exit !ok}' || fail 'Low space in /tmp'
+mkdir -m 700 "$stage"
+partial=1
+image=$stage/image.bin
+apk query --installed --fields name,version,provides --format json '*' >"$work/installed"
+owut download "$@" -i "$image"
+[ -s "$image" ] && [ -s "$stage/image.sha256sums" ] || fail 'Incomplete download'
+owut verify -i "$image"
+profile=$(awk '$1=="Profile" {print $2;exit}' "$work/report")
+ucode -e '
+    import { readfile } from "fs";
+    let dir = ARGV[0], version = ARGV[1], target = ARGV[2], profile = ARGV[3];
+    let exclude = ARGV[4], inventory = ARGV[5], advisory = ARGV[6];
+    let m = json(readfile(dir + "/image-manifest.json"));
+    let hash = split(readfile(dir + "/image.sha256sums"), " ")[0];
+    if (!profile || m.version_number != version || m.target != target || m.id != profile ||
+        m.request?.version != version || m.request?.profile != profile || m.request?.target != target ||
+        !match(hash, /^[a-f0-9]{64}$/) || !length(filter(m.images, im => im.sha256 == hash)))
+        die("ASU image identity mismatch\n");
+    let pkgs = json(readfile(inventory));
+    if (!length(pkgs)) die("Empty inventory\n");
+    for (let p in pkgs) {
+        if (p.name == exclude) continue;
+        let name = p.name;
+        // ASU uses the unsuffixed package name for ABI-versioned libraries.
+        if (!(name in m.manifest)) {
+            for (let alias in p.provides)
+                if (index(name, alias) == 0 && match(substr(name, length(alias)), /^-?[0-9]+$/) &&
+                    alias in m.manifest) { name = alias; break; }
+        }
+        if (!(name in m.manifest)) die("Missing package: " + name + "\n");
+        if (p.version != m.manifest[name]) print(name, " ", p.version, " ", m.manifest[name], "\n");
+    }
+    let a = split(advisory, " ");
+    if (a[1] == "package" && m.manifest[a[2]] != a[4]) die("Security fix missing\n");
+' "$stage" "$target" "$DISTRIB_TARGET" "$profile" "$local_ui" "$work/installed" "${match:-}" >"$work/changes"
+while read -r pkg old new; do
+    [ "$(apk version -t "$old" "$new")" = '<' ] || fail "Unexpected version change: $pkg $old -> $new"
+done <"$work/changes"
+sysupgrade -b "$stage/config.tar.gz"
+tar -tzf "$stage/config.tar.gz" >"$work/files"
+grep -Eq '^(\./)?etc/config/network$' "$work/files" || fail 'Invalid configuration backup'
+if [ -n "$local_ui" ]; then
+    grep -Eq '^(\./)?etc/weekly-upgrade/run$' "$work/files" || fail 'Scheduler missing from backup'
+fi
+cp "$work/changes" "$stage/changes"
+echo "$target" >"$stage/ready"
+partial=
+echo "Prepared $target in $stage. Review changes and copy the backup off-device. Manual installation required."

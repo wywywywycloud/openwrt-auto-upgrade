@@ -1,6 +1,6 @@
 {
   "admin/services/weeklyupgrade": {
-    "title": "Automatic OpenWrt updates",
+    "title": "OpenWrt update preparation",
     "order": 71,
     "action": { "type": "view", "path": "system/weeklyupgrade" },
     "depends": { "acl": ["luci-app-weekly-upgrade"], "uci": {"weeklyupgrade": true} }

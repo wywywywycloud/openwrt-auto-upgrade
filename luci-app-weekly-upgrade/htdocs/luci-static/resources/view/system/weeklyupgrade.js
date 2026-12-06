@@ -19,14 +19,14 @@ function validateCron(section, value) {
 
 return view.extend({
     render: function() {
-        const m = new form.Map('weeklyupgrade', _('Automatic OpenWrt updates'),
-            _('Router local time. Both schedules can reboot this router. Full upgrades take priority when schedules overlap.') +
+        const m = new form.Map('weeklyupgrade', _('OpenWrt update preparation'),
+            _('Prepare images for manual review only. No flashing or reboot. The official OpenWrt build service receives your device profile and package list. Security checks also fetch OpenWrt advisories from GitHub. Times are local.') +
             ' <a href="https://github.com/wywywywycloud/openwrt-auto-upgrade" target="_blank" rel="noopener noreferrer">' +
             _('Source code on GitHub') + '</a>');
         const s = m.section(form.NamedSection, 'main', 'schedule');
         function schedule(flag, key, title, preset) {
             const toggle = s.option(form.Flag, flag, title);
-            toggle.default = '1';
+            toggle.default = '0';
             toggle.rmempty = false;
             const input = s.option(form.Value, key, _('Cron expression'),
                 _('Minute · Hour · Day of month · Month · Day of week (0 or 7 = Sunday)'));
@@ -37,8 +37,9 @@ return view.extend({
             input.retain = true;
             input.depends(flag, '1');
         }
-        schedule('security_enabled', 'security_cron', _('Install matching security fixes'), '0 */4 * * *');
-        schedule('weekly', 'release_cron', _('Install firmware and package updates'), '0 3 * * 1');
+        schedule('security_enabled', 'security_cron', _('Prepare for explicit security advisories (may include other changes)'), '0 */4 * * *');
+        schedule('weekly', 'release_cron', _('Prepare the latest stable patch in this series'), '0 3 * * 1');
+        schedule('packages_enabled', 'packages_cron', _('Prepare package updates on the installed release'), '0 3 * * 4');
         return m.render();
     }
 });

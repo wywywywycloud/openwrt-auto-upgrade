@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 app=luci-app-weekly-upgrade
-version=1.3.0-r1
+version=2.0.0-r1
 out=apk/25.12
 : "${SIGN_KEY:?Set SIGN_KEY to the APK signing key path}"
 tmp=$(mktemp -d)
@@ -37,10 +37,11 @@ rm -f /etc/weekly-upgrade/run /tmp/luci-indexcache*
 /etc/init.d/rpcd reload
 EOF
 apk mkpkg --sign "$SIGN_KEY" -I name:$app -I version:$version -I arch:noarch \
-    -I "depends:luci-base owut jsonfilter busybox" -I "description:Scheduled OpenWrt upgrades and LuCI settings" \
+    -I "depends:luci-base owut jsonfilter busybox flock ca-bundle uclient-fetch ucode-mod-fs" -I "description:Prepare OpenWrt images for manual review" \
     -s pre-install:"$tmp/pre" -s post-install:"$tmp/post" -s post-upgrade:"$tmp/post" -s post-deinstall:"$tmp/del" \
     -F "$stage" -o "$out/$app-$version.apk"
 cp "$SIGN_KEY.pub" "$out/weekly-upgrade.pem.pub"
+cp "$SIGN_KEY.pub" "$out/blisc.pem.pub"
 cd "$out"
 apk --keys-dir "$PWD" mkndx --sign "$SIGN_KEY" -o packages.adb "$app-$version.apk"
-sha256sum weekly-upgrade.pem.pub packages.adb "$app-$version.apk" > SHA256SUMS
+sha256sum blisc.pem.pub weekly-upgrade.pem.pub packages.adb "$app-$version.apk" > SHA256SUMS
